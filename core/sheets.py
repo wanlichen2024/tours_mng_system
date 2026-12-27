@@ -10,6 +10,20 @@ import re
 from datetime import datetime
 
 TABS = ["中餐", "西餐", "景点", "hotel"]
+
+_URL_RE = re.compile(r"/spreadsheets/d/([A-Za-z0-9_-]{20,})")
+_ID_RE = re.compile(r"^[A-Za-z0-9_-]{20,}$")
+
+
+def normalize_url(u: str) -> str | None:
+    """接受完整链接或纯 ID，返回标准链接；格式不对返回 None。"""
+    u = (u or "").strip()
+    m = _URL_RE.search(u)
+    if m:
+        return f"https://docs.google.com/spreadsheets/d/{m.group(1)}/edit"
+    if _ID_RE.match(u):
+        return f"https://docs.google.com/spreadsheets/d/{u}/edit"
+    return None
 TAB_TYPE = {"中餐": "餐饮", "西餐": "餐饮", "景点": "景点", "hotel": "酒店"}
 
 # (工作表列名, 台账字段名, 写回值来源键)

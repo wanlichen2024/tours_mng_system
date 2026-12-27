@@ -80,20 +80,23 @@ if err:
     st.warning(err + " 配置好之后刷新页面。")
 
 default_url = str(_secret("SHEET_URL", "") or st.session_state.get("bt_url", ""))
+if "你的团工作簿ID" in default_url:
+    default_url = ""
 url = st.text_input("Google Sheet 链接", value=default_url,
                     placeholder="https://docs.google.com/spreadsheets/d/...")
 c1, c2 = st.columns([1, 3])
 if c1.button("读取工作表", type="primary", use_container_width=True, disabled=client is None):
-    if not url.strip():
-        st.error("请填写 Google Sheet 链接。")
+    norm = sheets.normalize_url(url)
+    if not norm:
+        st.error("链接格式不对。请粘贴完整的 Google Sheet 链接，或只填工作表 ID。")
     else:
         try:
             with st.spinner("读取中…"):
-                rows, meta = sheets.read_all(client, url.strip())
+                rows, meta = sheets.read_all(client, norm)
             st.session_state["bt_rows"] = rows
             st.session_state["bt_orig"] = [dict(r) for r in rows]
             st.session_state["bt_meta"] = meta
-            st.session_state["bt_url"] = url.strip()
+            st.session_state["bt_url"] = norm
             st.session_state["bt_ver"] = 0
             if meta.get("missing"):
                 st.warning("没找到这些工作表：" + "、".join(meta["missing"]))
