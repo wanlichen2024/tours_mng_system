@@ -55,10 +55,22 @@ def _creds_info() -> dict | None:
     return dict(raw)
 
 
+def _secret_keys() -> str:
+    try:
+        return ", ".join(sorted(str(k) for k in st.secrets.keys()))
+    except Exception:
+        return "（读取不到）"
+
+
 def get_client():
     info = _creds_info()
     if not info:
-        return None, "Streamlit secrets 里缺少 GDRIVE_CREDENTIALS（service account JSON）。"
+        return None, (
+            "Streamlit secrets 里找不到 GDRIVE_CREDENTIALS。"
+            "注意：仓库里的 .streamlit/secrets.toml 只对本机运行生效，"
+            "线上要在 Streamlit Cloud → 你的 App → Settings → Secrets 里添加，"
+            "并放在文件最顶部（不要写在 [xxx] 段落下面）。"
+            f"当前读到的一级键：{_secret_keys()}。")
     try:
         import gspread
         from google.oauth2.service_account import Credentials
