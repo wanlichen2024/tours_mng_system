@@ -5,8 +5,50 @@
    Streamlit 的 st.code 代码块右上角自带复制按钮，直接用它。
 2. 去掉每个邮件下面的 Copy 按钮（原来点了只会复制到服务器）。
 """
+import re
+from datetime import date as _date
+
 import pandas as pd
 import streamlit as st
+
+DEFAULT_YEAR = _date.today().year
+
+
+def _has_year(text: str) -> bool:
+    return bool(re.search(r"(?:19|20)\d{2}", text))
+
+
+def with_year(value) -> str:
+    """日期里没写年份就补默认年份；已经有 2027 这类年份的保持不动。"""
+    s = str(value).strip()
+    if not s or s.lower() in ("nan", "nat", "none"):
+        return ""
+    return s if _has_year(s) else f"{s} {DEFAULT_YEAR}"
+
+
+_DATE_FORMATS = ("%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y", "%d %b %Y", "%d %B %Y",
+                 "%Y-%m-%d", "%Y/%m/%d", "%d/%m/%y", "%d-%b-%y", "%d %b %y",
+                 "%d %B %y", "%b %d %Y", "%b %d, %Y")
+
+
+def to_datetime(value):
+    """20/11/2026、2027-11-20、20 Nov、20/12/27、Nov 20, 2027 都能解析，失败返回 NaT。"""
+    s = with_year(value)
+    if not s:
+        return pd.NaT
+    for fmt in _DATE_FORMATS:
+        dt = pd.to_datetime(s, format=fmt, errors="coerce")
+        if pd.notna(dt):
+            return dt
+    for dayfirst in (True, False):
+        dt = pd.to_datetime(s, dayfirst=dayfirst, errors="coerce")
+        if pd.notna(dt):
+            return dt
+    return pd.NaT
+
+
+def fmt_date(d) -> str:
+    return d.strftime("%d %B %Y") if pd.notna(d) else ""
 
 st.subheader("📧 Generate Email Drafts from CSV")
 st.markdown("""
@@ -38,7 +80,6 @@ if uploaded_file is not None:
     tour_code = uploaded_file.name.replace(".csv", "").split(" ")[0]
     st.info(f"Tour Code extracted: {tour_code}")
 
-    year = 2026
     emails = []
     success = True
 
@@ -53,10 +94,7 @@ if uploaded_file is not None:
                 for _, row in df.iterrows():
                     time_str = str(row["Time"]).replace("#", "").strip()
                     date_clean = str(row["Date"]).strip()
-                    if "2026" in date_clean:
-                        date_str = f"{time_str} at {date_clean}"
-                    else:
-                        date_str = f"{time_str} at {date_clean} {year}"
+                    date_str = f"{time_str} at {with_year(date_clean)}"
                     pax = str(row["No. of Pax"]).strip() if pd.notna(row["No. of Pax"]) else "N/A"
                     email = f"""
 Restaurant: ********{row['Restaurant']}*******
@@ -81,10 +119,7 @@ Pax: {pax}
                 for _, row in df.iterrows():
                     time_str = str(row["Time"]).replace("#", "").strip()
                     date_clean = str(row["Date"]).strip()
-                    if str(year) in date_clean:
-                        date_time_str = f"{time_str} at {date_clean}"
-                    else:
-                        date_time_str = f"{time_str} at {date_clean} {year}"
+                    date_time_str = f"{time_str} at {with_year(date_clean)}"
                     pax = str(row["No. of Pax"]).strip() if pd.notna(row["No. of Pax"]) else "N/A"
                     email = f"""
 Restaurant: ********{row['Restaurant']}*******
@@ -116,10 +151,7 @@ Best regards
                 for _, row in df.iterrows():
                     time_str = str(row["Time"]).replace("#", "").strip()
                     date_clean = str(row["Date"]).strip()
-                    if str(year) in date_clean:
-                        date_time_str = f"{time_str} at {date_clean}"
-                    else:
-                        date_time_str = f"{time_str} at {date_clean} {year}"
+                    date_time_str = f"{time_str} at {with_year(date_clean)}"
                     pax = str(row["No. of Pax"]).strip() if pd.notna(row["No. of Pax"]) else "N/A"
                     email = f"""
 Company: ********{row['Attraction']}*******
@@ -151,10 +183,7 @@ Best regards
                 for _, row in df.iterrows():
                     time_str = str(row["Time"]).replace("#", "").strip()
                     date_clean = str(row["Date"]).strip()
-                    if str(year) in date_clean:
-                        date_time_str = f"{time_str} at {date_clean}"
-                    else:
-                        date_time_str = f"{time_str} at {date_clean} {year}"
+                    date_time_str = f"{time_str} at {with_year(date_clean)}"
                     pax = str(row["No. of Pax"]).strip() if pd.notna(row["No. of Pax"]) else "N/A"
                     email = f"""
 Company: ********{row['Attraction']}*******
@@ -184,11 +213,16 @@ Best regards
                 st.error(f"Missing columns: {missing}")
                 success = False
             else:
-                df["Date_full"] = df["Date"].astype(str).apply(
-                    lambda x: x if str(year) in x else f"{x} {year}")
-                df["Date_dt"] = pd.to_datetime(df["Date_full"], dayfirst=True, errors="coerce")
+                df["Date_dt"] = df["Date"].apply(to_datetime)
+                bad = df["Date_dt"].isna()
+                if bad.any():
+                    st.warning(f"{int(bad.sum())} 行日期无法识别，已跳过：" +
+                               "、".join(df.loc[bad, "Date"].astype(str).unique()[:5]))
+                    df = df[~bad]
                 df = df.sort_values("Date_dt")
                 # 新预定没有 Reference，按酒店汇总：一个酒店一封询价邮件
+                if df.empty:
+                    st.warning("没有可用的日期，请检查 Date 列。")
                 for hotel_name, group in df.groupby("Hotel"):
                     group_sorted = group.sort_values("Date_dt")
                     check_in = group_sorted["Date_dt"].iloc[0]
@@ -204,8 +238,8 @@ Please kindly check the below date room availability.
 I look forward to your response.
 
 Tour code: {tour_code}
-Check in: {check_in.strftime('%d %B %Y')}
-Check out: {check_out.strftime('%d %B %Y')}
+Check in: {fmt_date(check_in)}
+Check out: {fmt_date(check_out)}
 Room Type: {room_type}
 
 """
@@ -218,14 +252,17 @@ Room Type: {room_type}
                 st.error(f"Missing columns: {missing}")
                 success = False
             else:
-                df["Date_full"] = df["Date"].astype(str).apply(
-                    lambda x: x if str(year) in x else f"{x} {year}")
-                df["Date_dt"] = pd.to_datetime(df["Date_full"], dayfirst=True, errors="coerce")
+                df["Date_dt"] = df["Date"].apply(to_datetime)
+                bad = df["Date_dt"].isna()
+                if bad.any():
+                    st.warning(f"{int(bad.sum())} 行日期无法识别，已跳过：" +
+                               "、".join(df.loc[bad, "Date"].astype(str).unique()[:5]))
+                    df = df[~bad]
                 df = df.sort_values("Date_dt")
                 df["Ref_tmp"] = df["Reference"].fillna("")
                 df.loc[df["Ref_tmp"] == "", "Ref_tmp"] = (
                     df["Hotel"] + "_" + df["No. of Room"].astype(str))
-                grouped = df.groupby("Ref_tmp")
+                grouped = df.groupby("Ref_tmp") if not df.empty else []
                 for ref, group in grouped:
                     group_sorted = group.sort_values("Date_dt")
                     check_in = group_sorted["Date_dt"].iloc[0]
@@ -245,8 +282,8 @@ Please kindly find the below room list.
 I look forward to your confirmation.
 
 Tour code: {tour_code}
-Check in: {check_in.strftime('%d %B %Y')}
-Check out: {check_out.strftime('%d %B %Y')}
+Check in: {fmt_date(check_in)}
+Check out: {fmt_date(check_out)}
 Item : {product}
 Reference: {reference}
 Room Type: {room_type}
@@ -261,14 +298,17 @@ Room Type: {room_type}
                 st.error(f"Missing columns: {missing}")
                 success = False
             else:
-                df["Date_full"] = df["Date"].astype(str).apply(
-                    lambda x: x if str(year) in x else f"{x} {year}")
-                df["Date_dt"] = pd.to_datetime(df["Date_full"], dayfirst=True, errors="coerce")
+                df["Date_dt"] = df["Date"].apply(to_datetime)
+                bad = df["Date_dt"].isna()
+                if bad.any():
+                    st.warning(f"{int(bad.sum())} 行日期无法识别，已跳过：" +
+                               "、".join(df.loc[bad, "Date"].astype(str).unique()[:5]))
+                    df = df[~bad]
                 df = df.sort_values("Date_dt")
                 df["Ref_tmp"] = df["Reference"].fillna("")
                 df.loc[df["Ref_tmp"] == "", "Ref_tmp"] = (
                     df["Hotel"] + "_" + df["No. of Room"].astype(str))
-                grouped = df.groupby("Ref_tmp")
+                grouped = df.groupby("Ref_tmp") if not df.empty else []
                 for ref, group in grouped:
                     group_sorted = group.sort_values("Date_dt")
                     check_in = group_sorted["Date_dt"].iloc[0]
@@ -288,8 +328,8 @@ Please kindly amend the below booking.
 I look forward to your confirmation.
 
 Tour code: {tour_code}
-Check in: {check_in.strftime('%d %B %Y')}
-Check out: {check_out.strftime('%d %B %Y')}
+Check in: {fmt_date(check_in)}
+Check out: {fmt_date(check_out)}
 Reference: {reference}
 Room Type: {room_type}
 
@@ -308,10 +348,7 @@ Best regards
                 for _, row in df.iterrows():
                     time_str = str(row["Time"]).replace("#", "").strip()
                     date_clean = str(row["Date"]).strip()
-                    if str(year) in date_clean:
-                        date_time_str = f"{time_str} at {date_clean}"
-                    else:
-                        date_time_str = f"{time_str} at {date_clean} {year}"
+                    date_time_str = f"{time_str} at {with_year(date_clean)}"
                     pax = str(row["No. of Pax"]).strip() if pd.notna(row["No. of Pax"]) else "N/A"
                     email = f"""
 Company: ********{row['Attraction']}*******
