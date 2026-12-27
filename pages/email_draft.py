@@ -65,6 +65,7 @@ email_type = st.selectbox("Email Type", [
     "Hotel Room List (酒店名单)",
     "Hotel Amendment (酒店Amendment)",
     "Attraction Reconfirm (景点Reconfirm)",
+    "Reconfirm / Chase (催复)",
 ])
 
 uploaded_file = st.file_uploader("Choose CSV file", type=["csv"])
@@ -367,6 +368,38 @@ Product: {row['Product']}
 Pax: {pax}
 
 Best regards
+
+"""
+                    emails.append(email)
+
+        elif email_type == "Reconfirm / Chase (催复)":
+            required = ["Supplier", "Date", "Product"]
+            missing = [c for c in required if c not in df.columns]
+            if missing:
+                st.error(f"Missing columns: {missing}")
+                success = False
+            else:
+                for _, row in df.iterrows():
+                    supplier = str(row["Supplier"]).strip()
+                    lines = [f"Date: {with_year(row['Date'])}"]
+                    if "Time" in df.columns and str(row.get("Time", "")).strip():
+                        lines.append(f"Time: {str(row['Time']).strip()}")
+                    lines.append(f"Product: {str(row['Product']).strip()}")
+                    if "No. of Pax" in df.columns and str(row.get("No. of Pax", "")).strip():
+                        lines.append(f"Pax: {str(row['No. of Pax']).strip()}")
+                    if "Reference" in df.columns and str(row.get("Reference", "")).strip():
+                        lines.append(f"Reference: {str(row['Reference']).strip()}")
+                    email = f"""
+Subject: {tour_code} Reconfirm - {supplier}
+
+Dear reservation,
+
+Could you kindly reconfirm the below booking? We have not yet received your confirmation.
+I look forward to your reply.
+
+Tour code: {tour_code}
+Supplier: {supplier}
+{chr(10).join(lines)}
 
 """
                     emails.append(email)
