@@ -43,20 +43,27 @@ if not rows:
 tour = meta.get("tour_code", "") or "tour"
 st.markdown(f"**{tour}**　·　{len(rows)} 行　·　通过 Gmail 发到 `{work or '（未配置）'}`")
 
-# Checking List 页传过来的行没有「选中」列，这里补上，否则整个表格都会被判为只读
+# Checking List 页传过来的行没有「选中」/「模版」列，这里补上，否则整表会被判为只读
 for r in rows:
     r.setdefault("选中", False)
-    r.setdefault("邮件类型", "新预订")
+    r.setdefault("模版", mailer.default_template(
+        r.get("类型", "餐饮"), bool(str(r.get("确认号", "")).strip())))
+
+st.markdown("#### 邮件模版")
+tpl_override = st.selectbox(
+    "统一套用模版（可选，应用到已勾选的行）",
+    ["不统一（按行设置）"] + mailer.TEMPLATES, key="ms_tpl_override")
+st.caption("下面表格里的「模版」列可以逐行改；同一供应商的酒店连续入住会按同一模版合并成一封。")
 
 df = pd.DataFrame(rows)
-editable = ["选中", "邮件类型", "ADT", "TL", "GUIDE"]
+editable = ["选中", "模版", "ADT", "TL", "GUIDE"]
 disabled = [c for c in df.columns if c not in editable]
 edited = st.data_editor(
     df, key="ms_editor", hide_index=True, use_container_width=True,
     disabled=disabled, num_rows="fixed",
     column_config={
         "选中": st.column_config.CheckboxColumn(width=48, help="勾选要发送的行"),
-        "邮件类型": st.column_config.SelectboxColumn(options=["新预订", "调整"], width=78),
+        "模版": st.column_config.SelectboxColumn(options=mailer.TEMPLATES, width=210),
         "类型": st.column_config.TextColumn(width=56),
         "日期": st.column_config.TextColumn(width=92),
         "时间": st.column_config.TextColumn(width=66),
@@ -73,14 +80,20 @@ edited = st.data_editor(
 rows = edited.to_dict("records")
 st.session_state["mail_rows"] = rows
 
+if tpl_override != "不统一（按行设置）":
+    for r in rows:
+        if r.get("选中"):
+            r["模版"] = tpl_override
+    st.session_state["mail_rows"] = rows
+    st.info(f"本次发送统一使用模版：{tpl_override}（不改变表格里的逐行设置）")
+
 selected = [r for r in rows if r.get("选中")]
 st.caption(f"已选 {len(selected)} 行；酒店连续入住会合并成一封，其余一行一封。")
 
 if not selected:
     st.stop()
 
-modes = {id(r): ("new" if r.get("邮件类型") == "新预订" else "amend") for r in selected}
-jobs = mailer.group_jobs(selected, modes)
+jobs = mailer.group_jobs(selected)
 emails = [mailer.build_email(j, tour) for j in jobs]
 
 with st.expander(f"预览 {len(emails)} 封邮件", expanded=False):

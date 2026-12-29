@@ -26,6 +26,29 @@ def _long(d: date | None) -> str:
     return d.strftime("%d %B %Y") if d else ""
 
 
+TEMPLATES = [
+    "Chinese Meal (订中餐)",
+    "Western Meal (订西餐)",
+    "Attraction New Booking (景点新预定)",
+    "Attraction Amendment (景点Amend)",
+    "Attraction Reconfirm (景点Reconfirm)",
+    "Hotel New Booking (酒店新预定)",
+    "Hotel Room List (酒店名单)",
+    "Hotel Amendment (酒店Amendment)",
+    "Reconfirm / Chase (催复)",
+]
+
+
+def default_template(kind: str, has_ref: bool) -> str:
+    if kind == "酒店":
+        return "Hotel Amendment (酒店Amendment)" if has_ref else "Hotel New Booking (酒店新预定)"
+    if kind == "景点":
+        return "Attraction Amendment (景点Amend)" if has_ref else "Attraction New Booking (景点新预定)"
+    if kind == "西餐":
+        return "Western Meal (订西餐)"
+    return "Chinese Meal (订中餐)"
+
+
 def _meal_subject(tour: str, supplier: str, mode: str) -> str:
     word = "New Booking" if mode == "new" else "Amendment"
     return f"{tour} {word} - {supplier}"
@@ -37,25 +60,28 @@ def _ref_line(rows: list[dict]) -> str:
 
 
 def build_email(job: dict, tour: str) -> tuple[str, str]:
-    """job: {'kind': 中餐/西餐/景点/酒店, 'supplier': ..., 'rows': [...], 'mode': new/amend}"""
+    """job: {'kind', 'supplier', 'rows', 'template'}"""
     rows = job["rows"]
     r0 = rows[0]
-    kind, supplier, mode = job["kind"], job["supplier"], job.get("mode", "new")
-    word = "New Booking" if mode == "new" else "Amendment"
+    kind, supplier = job["kind"], job["supplier"]
+    tpl = job.get("template") or default_template(kind, bool(str(r0.get("确认号", "")).strip()))
     date_s, time_s = _short(r0["日期"]), (r0.get("时间") or "").strip()
     when = f"{time_s} at {date_s}" if time_s else date_s
     pax = pax_text(r0)
+    refs = [str(r.get("确认号", "")).strip() for r in rows if str(r.get("确认号", "")).strip()]
+    ref = refs[0] if refs else ""
+    ref_line = f"Reference: {ref}\n" if ref else ""
+    product = str(r0.get("项目", "")).strip()
 
+    # ---- 酒店类 ----
     if kind == "酒店":
         dates = sorted({r["日期"] for r in rows})
-        check_in = _long(_d(dates[0]))
-        check_out = _long((_d(dates[-1]) + timedelta(days=1)) if _d(dates[-1]) else None)
+        d_in, d_out = _d(dates[0]), (_d(dates[-1]) + timedelta(days=1)) if _d(dates[-1]) else None
         rooms = " + ".join(dict.fromkeys(
             str(r.get("房型", "")).strip() for r in rows if str(r.get("房型", "")).strip()))
-        product = str(r0.get("项目", "")).strip()
         room_line = " ".join(x for x in (rooms, product) if x)
-        subject = f"{tour} {word} - {supplier}"
-        if mode == "new":
+        if tpl == "Hotel New Booking (酒店新预定)":
+            subject = f"{tour} New Booking - {supplier}"
             body = f"""Subject: {subject}
 
 Dear reservation,
@@ -64,12 +90,30 @@ Please kindly check the below date room availability.
 I look forward to your response.
 
 Tour code: {tour}
-Check in: {check_in}
-Check out: {check_out}
+Check in: {_long(d_in)}
+Check out: {_long(d_out)}
 Room Type: {room_line}
 
 """
-        else:
+        elif tpl == "Hotel Room List (酒店名单)":
+            subject = f"{tour} Room list - {supplier}"
+            body = f"""Subject: {subject}
+
+Dear reservation,
+
+Please kindly find the below room list.
+I look forward to your confirmation.
+
+Tour code: {tour}
+Check in: {_long(d_in)}
+Check out: {_long(d_out)}
+Item : {product}
+Reference: {ref or 'N/A'}
+Room Type: {rooms or room_line}
+
+"""
+        else:  # Hotel Amendment
+            subject = f"{tour} Amendment - {supplier}"
             body = f"""Subject: {subject}
 
 Dear reservation:
@@ -78,46 +122,67 @@ Please kindly amend the below booking.
 I look forward to your confirmation.
 
 Tour code: {tour}
-Check in: {check_in}
-Check out: {check_out}
-{_ref_line(rows)}Room Type: {room_line}
+Check in: {_long(d_in)}
+Check out: {_long(d_out)}
+Reference: {ref or 'N/A'}
+Room Type: {rooms or room_line}
 
 Best regards
 
 """
         return subject, body
 
-    if kind == "中餐":
-        head = ("Hello, 请订餐:" if mode == "new" else "Hello, 请改以下预订:")
-        subject = _meal_subject(tour, supplier, mode)
-        body = f"""Restaurant: ********{supplier}*******
-
-{head}
-
-Tour code: {tour}
-{_ref_line(rows)}Date: {when}
-Product: {r0.get('项目', '')}
-Pax: {pax}
-
-"""
-        return subject, body
-
-    if kind == "西餐":
-        subject = _meal_subject(tour, supplier, mode)
-        intro = ("Please kindly process the below new booking." if mode == "new"
-                 else "Please kindly amend the below booking.")
-        body = f"""Restaurant: ********{supplier}*******
+    # ---- 餐饮类 ----
+    if kind in ("中餐", "西餐"):
+        if tpl == "Western Meal (订西餐)":
+            subject = f"{tour} New Booking - {supplier}"
+            body = f"""Restaurant: ********{supplier}*******
 
 Subject: {subject}
 
 Dear reservation,
 
-{intro}
+Please kindly process the below new booking.
 I look forward to your confirmation.
 
 Tour code: {tour}
-{_ref_line(rows)}Date and Time: {when}
-Product: {r0.get('项目', '')}
+Date and Time: {when}
+Product: {product}
+Pax: {pax}
+
+Best regards
+
+"""
+            return subject, body
+        # Chinese Meal（订中餐）
+        subject = f"{tour} New Booking - {supplier}"
+        body = f"""Restaurant: ********{supplier}*******
+
+Hello, 请订餐:
+
+Tour code: {tour}
+Date: {when}
+Product: {product}
+Pax: {pax}
+
+"""
+        return subject, body
+
+    # ---- 景点类 ----
+    if tpl == "Attraction Amendment (景点Amend)":
+        subject = f"{tour} Amendment - {supplier}"
+        body = f"""Company: ********{supplier}*******
+
+Subject: {subject}
+
+Dear reservation,
+
+Please kindly amend the below booking.
+I look forward to your confirmation.
+
+Tour code: {tour}
+{ref_line}Date and Time: {when}
+Product: {product}
 Pax: {pax}
 
 Best regards
@@ -125,22 +190,54 @@ Best regards
 """
         return subject, body
 
-    # 景点
-    subject = f"{tour} {word} - {supplier}"
-    intro = ("Please kindly process the below new booking." if mode == "new"
-             else "Please kindly amend the below booking.")
+    if tpl == "Attraction Reconfirm (景点Reconfirm)":
+        subject = f"{tour} Reconfirm - {supplier}"
+        body = f"""Company: ********{supplier}*******
+
+Subject: {subject}
+
+Dear reservation,
+
+Please kindly reconfirm the below booking detail.
+I look forward to your confirmation.
+
+Tour code: {tour}
+{ref_line}Date and Time: {when}
+Product: {product}
+Pax: {pax}
+
+Best regards
+
+"""
+        return subject, body
+
+    if tpl == "Reconfirm / Chase (催复)":
+        subject = f"{tour} Reconfirm - {supplier}"
+        lines = [f"Date: {when}", f"Product: {product}"]
+        if pax:
+            lines.append(f"Pax: {pax}")
+        if ref:
+            lines.append(f"Reference: {ref}")
+        body = (f"Subject: {subject}\n\nDear reservation,\n\n"
+                "Could you kindly reconfirm the below booking? We have not yet received your confirmation.\n"
+                "I look forward to your reply.\n\n"
+                f"Tour code: {tour}\nSupplier: {supplier}\n" + "\n".join(lines) + "\n\n")
+        return subject, body
+
+    # Attraction New Booking (default)
+    subject = f"{tour} New Booking - {supplier}"
     body = f"""Company: ********{supplier}*******
 
 Subject: {subject}
 
 Dear reservation,
 
-{intro}
+Please kindly process the below new booking.
 I look forward to your confirmation.
 
 Tour code: {tour}
-{_ref_line(rows)}Date and Time: {when}
-Product: {r0.get('项目', '')}
+Date and Time: {when}
+Product: {product}
 Pax: {pax}
 
 Best regards
@@ -149,7 +246,7 @@ Best regards
     return subject, body
 
 
-def group_jobs(rows: list[dict], modes: dict[int, str]) -> list[dict]:
+def group_jobs(rows: list[dict], modes: dict[int, str] | None = None) -> list[dict]:
     """酒店按「同供应商 + 同确认号 + 连续日期」合并，其余一行一封。modes 为行号→new/amend。"""
     jobs = []
     hotels = [r for r in rows if r.get("类型") == "酒店"]
@@ -162,20 +259,21 @@ def group_jobs(rows: list[dict], modes: dict[int, str]) -> list[dict]:
         for nxt in sorted(hotels, key=lambda x: x.get("日期", "")):
             if id(nxt) in used:
                 continue
-            if nxt.get("供应商") != r.get("供应商") or nxt.get("确认号") != r.get("确认号"):
+            if nxt.get("供应商") != r.get("供应商") or nxt.get("确认号") != r.get("确认号") \
+                or nxt.get("模版") != r.get("模版"):
                 continue
             d_last, d_next = _d(run[-1]["日期"]), _d(nxt["日期"])
             if d_last and d_next and (d_next - d_last).days == 1:
                 run.append(nxt)
                 used.add(id(nxt))
         jobs.append({"kind": "酒店", "supplier": r["供应商"], "rows": run,
-                     "mode": modes.get(id(r), "new")})
+                     "template": r.get("模版")})
 
     for r in rows:
         if r.get("类型") == "酒店":
             continue
         jobs.append({"kind": r.get("类型", "餐饮"), "supplier": r.get("供应商", ""),
-                     "rows": [r], "mode": modes.get(id(r), "new")})
+                     "rows": [r], "template": r.get("模版")})
     return jobs
 
 

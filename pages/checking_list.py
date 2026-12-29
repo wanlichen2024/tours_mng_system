@@ -31,8 +31,6 @@ if f and sig != st.session_state.get("cl_sig"):
     try:
         meta, rows = checking.parse_pdf(f.getvalue())
         rows = checking.expand_rows(rows, meta)
-        for r in rows:
-            r["邮件类型"] = "调整" if str(r.get("确认号", "")).strip() else "新预订"
         st.session_state["cl_meta"] = meta
         st.session_state["cl_rows"] = rows
         st.session_state["cl_sig"] = sig
@@ -61,7 +59,7 @@ st.caption(f"Agent：{meta.get('agent') or '—'}　·　Tour Leader：{meta.get
 st.markdown("#### 逐行核对（可编辑人数 / 房型 / 类型）")
 df = pd.DataFrame(rows)
 editable = ["类型", "工作表", "日期", "时间", "供应商", "项目", "ADT", "TL", "GUIDE",
-            "房型", "确认号", "邮件类型", "备注"]
+            "房型", "确认号", "备注"]
 disabled = [c for c in df.columns if c not in editable]
 
 edited = st.data_editor(
@@ -81,7 +79,6 @@ edited = st.data_editor(
         "房型": st.column_config.TextColumn(width=140),
         "确认号": st.column_config.TextColumn(width=110),
         "状态": st.column_config.TextColumn(width=52),
-        "邮件类型": st.column_config.SelectboxColumn(options=["新预订", "调整"], width=78),
         "备注": st.column_config.TextColumn(width=140),
         "电话": st.column_config.TextColumn(width=110),
     },
