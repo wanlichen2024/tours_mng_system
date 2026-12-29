@@ -43,6 +43,11 @@ if not rows:
 tour = meta.get("tour_code", "") or "tour"
 st.markdown(f"**{tour}**　·　{len(rows)} 行　·　通过 Gmail 发到 `{work or '（未配置）'}`")
 
+# Checking List 页传过来的行没有「选中」列，这里补上，否则整个表格都会被判为只读
+for r in rows:
+    r.setdefault("选中", False)
+    r.setdefault("邮件类型", "新预订")
+
 df = pd.DataFrame(rows)
 editable = ["选中", "邮件类型", "ADT", "TL", "GUIDE"]
 disabled = [c for c in df.columns if c not in editable]
@@ -50,7 +55,7 @@ edited = st.data_editor(
     df, key="ms_editor", hide_index=True, use_container_width=True,
     disabled=disabled, num_rows="fixed",
     column_config={
-        "选中": st.column_config.CheckboxColumn(width=36),
+        "选中": st.column_config.CheckboxColumn(width=48, help="勾选要发送的行"),
         "邮件类型": st.column_config.SelectboxColumn(options=["新预订", "调整"], width=78),
         "类型": st.column_config.TextColumn(width=56),
         "日期": st.column_config.TextColumn(width=92),
