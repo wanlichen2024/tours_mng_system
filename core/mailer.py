@@ -2,10 +2,22 @@
 """把预订行拼成邮件，并通过 Gmail SMTP 发到自己的工作邮箱（方便转发给供应商）。"""
 from __future__ import annotations
 
+import html as _html
 import smtplib
 import ssl
 from datetime import date, datetime, timedelta
+from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
+
+DEFAULT_FONT = "Arial, 'Helvetica Neue', Helvetica, sans-serif"
+DEFAULT_SIZE = "14px"
+
+
+def html_body(text: str, font: str = DEFAULT_FONT, size: str = DEFAULT_SIZE) -> str:
+    """把纯文本正文包成 HTML，指定字体字号，保留换行。"""
+    return ('<div style="font-family:%s;font-size:%s;line-height:1.7;'
+            'color:#222222;white-space:pre-wrap;">%s</div>'
+            % (font, size, _html.escape(text)))
 
 from .checking import pax_text
 
@@ -270,18 +282,21 @@ def group_jobs(rows: list[dict], modes: dict[int, str] | None = None) -> list[di
 
 
 def send_gmail(user: str, app_password: str, to: str,
-               emails: list[tuple[str, str]]) -> tuple[int, list[str]]:
-    """通过 Gmail SMTP 发送多封邮件。返回 (成功数, 错误列表)。"""
+               emails: list[tuple[str, str]],
+               font: str = DEFAULT_FONT, size: str = DEFAULT_SIZE) -> tuple[int, list[str]]:
+    """通过 Gmail SMTP 发送多封邮件（纯文本 + HTML 两种格式）。返回 (成功数, 错误列表)。"""
     sent, errors = 0, []
     try:
         with smtplib.SMTP_SSL("smtp.gmail.com", 465,
                               context=ssl.create_default_context(), timeout=30) as s:
             s.login(user, app_password)
             for subject, body in emails:
-                msg = MIMEText(body, "plain", "utf-8")
+                msg = MIMEMultipart("alternative")
                 msg["Subject"] = subject
                 msg["From"] = user
                 msg["To"] = to
+                msg.attach(MIMEText(body, "plain", "utf-8"))
+                msg.attach(MIMEText(html_body(body, font, size), "html", "utf-8"))
                 try:
                     s.send_message(msg)
                     sent += 1

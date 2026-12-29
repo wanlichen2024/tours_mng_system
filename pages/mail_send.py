@@ -15,6 +15,8 @@ if str(ROOT) not in sys.path:
 from core import mailer  # noqa: E402
 
 
+
+
 def _secret(key: str, default=""):
     try:
         return str(st.secrets[key])
@@ -28,6 +30,8 @@ st.caption("把核对好的预订/调整邮件，通过你的 Gmail 发到工作
 gmail = _secret("GMAIL_ADDRESS") or _secret("GMAIL_USER")
 app_pw = _secret("GMAIL_APP_PASSWORD")
 work = _secret("WORK_EMAIL")
+email_font = _secret("EMAIL_FONT") or mailer.DEFAULT_FONT
+email_size = _secret("EMAIL_FONT_SIZE") or mailer.DEFAULT_SIZE
 
 if not (gmail and app_pw and work):
     st.warning("还缺 Gmail 配置。到 Streamlit Cloud → Settings → Secrets 加：\n"
@@ -100,7 +104,8 @@ emails = [mailer.build_email(j, tour) for j in jobs]
 with st.expander(f"预览 {len(emails)} 封邮件", expanded=False):
     for subject, body in emails:
         st.markdown(f"**{subject}**")
-        st.code(body, language="text")
+        st.markdown(mailer.html_body(body, email_font, email_size), unsafe_allow_html=True)
+        st.divider()
 
 c1, c2 = st.columns([1, 1])
 if c1.button(f"📨 发送 {len(emails)} 封到我的工作邮箱", type="primary", use_container_width=True):
@@ -108,7 +113,8 @@ if c1.button(f"📨 发送 {len(emails)} 封到我的工作邮箱", type="primar
         st.error("缺 Gmail 配置，无法发送。")
     else:
         with st.spinner("正在通过 Gmail 发送…"):
-            sent, errors = mailer.send_gmail(gmail, app_pw, work, emails)
+            sent, errors = mailer.send_gmail(gmail, app_pw, work, emails,
+                                             font=email_font, size=email_size)
         if sent:
             st.success(f"已发送 {sent} 封到 {work}。去工作邮箱直接转发给对应供应商即可。")
         for e in errors[:10]:
