@@ -48,7 +48,7 @@ rooms = {k: v for k, v in meta.get("rooms", {}).items() if v}
 
 c1, c2, c3, c4, c5 = st.columns(5)
 c1.metric("团号", meta.get("tour_code") or "—")
-c2.metric("客人", f"{pax.get('ADT', 0)} 成人")
+c2.metric("客人", f"{pax.get('ADT', 0)} 成人" + (f" + {pax.get('CHD', 0)} 儿童" if pax.get("CHD") else ""))
 c3.metric("领队/导游", f"{pax.get('TL', 0)} T/L")
 c4.metric("房间", " + ".join(f"{v} {k}" for k, v in rooms.items()) or "—")
 c5.metric("预订行", len(rows))
@@ -58,7 +58,7 @@ st.caption(f"Agent：{meta.get('agent') or '—'}　·　Tour Leader：{meta.get
 
 st.markdown("#### 逐行核对（可编辑人数 / 房型 / 类型）")
 df = pd.DataFrame(rows)
-editable = ["类型", "工作表", "日期", "时间", "供应商", "项目", "ADT", "TL", "GUIDE",
+editable = ["类型", "工作表", "日期", "时间", "供应商", "项目", "ADT", "CHD", "TL", "GUIDE",
             "房型", "确认号", "备注"]
 disabled = [c for c in df.columns if c not in editable]
 
@@ -73,6 +73,9 @@ edited = st.data_editor(
         "供应商": st.column_config.TextColumn(width=220),
         "项目": st.column_config.TextColumn(width=200),
         "ADT": st.column_config.NumberColumn(width=52),
+        "CHD": st.column_config.NumberColumn(width=52, help="儿童人数，含占床与不占床"),
+        "CHD_WZ": st.column_config.NumberColumn(width=60, help="CHD(Wz Bed)"),
+        "CHD_NO": st.column_config.NumberColumn(width=60, help="CHD(No Bed)"),
         "TL": st.column_config.NumberColumn(width=44),
         "GUIDE": st.column_config.NumberColumn(width=56),
         "Nites": st.column_config.NumberColumn(width=52),

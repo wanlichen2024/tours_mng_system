@@ -56,7 +56,7 @@ tpl_override = st.selectbox(
 st.caption("下面表格里的「模版」列可以逐行改；同一供应商的酒店连续入住会按同一模版合并成一封。")
 
 df = pd.DataFrame(rows)
-editable = ["选中", "模版", "ADT", "TL", "GUIDE"]
+editable = ["选中", "模版", "ADT", "CHD", "TL", "GUIDE"]
 disabled = [c for c in df.columns if c not in editable]
 edited = st.data_editor(
     df, key="ms_editor", hide_index=True, use_container_width=True,
@@ -70,6 +70,7 @@ edited = st.data_editor(
         "供应商": st.column_config.TextColumn(width=200),
         "项目": st.column_config.TextColumn(width=180),
         "ADT": st.column_config.NumberColumn(width=48),
+        "CHD": st.column_config.NumberColumn(width=48),
         "TL": st.column_config.NumberColumn(width=42),
         "GUIDE": st.column_config.NumberColumn(width=52),
         "房型": st.column_config.TextColumn(width=120),

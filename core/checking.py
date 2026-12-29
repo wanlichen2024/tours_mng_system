@@ -111,6 +111,11 @@ def _meta_from_words(words: list[dict], meta: dict) -> None:
             m = re.search(r"(\d+)\s*L/G", text)
             if m:
                 meta["pax"]["LG"] = int(m.group(1))
+            m = re.search(r"(\d+)\s*CHD\s*\(\s*Wz\s*Bed\s*\)", text, re.I)
+            meta["pax"]["CHD_WZ"] = int(m.group(1)) if m else 0
+            m = re.search(r"(\d+)\s*CHD\s*\(\s*No\s*Bed\s*\)", text, re.I)
+            meta["pax"]["CHD_NO"] = int(m.group(1)) if m else 0
+            meta["pax"]["CHD"] = meta["pax"]["CHD_WZ"] + meta["pax"]["CHD_NO"]
         elif "Room" in text and "No:" in text:
             for key in ("SGL", "TWN", "DBL", "TRP", "Quad", "Suite"):
                 m = re.search(r"(\d+)\s*" + key, text)
@@ -146,7 +151,11 @@ def _row_from_cells(cells: dict, current_date: str, meta: dict) -> dict | None:
         "供应商": supplier, "项目": product, "电话": cells.get("phone", ""),
         "类型": kind, "工作表": sheet,
         "ADT": meta["pax"]["ADT"],
-        "TL": 2 if kind == "餐饮" else (1 if kind == "景点" else 0),
+        "CHD": meta["pax"].get("CHD", 0),
+        "CHD_WZ": meta["pax"].get("CHD_WZ", 0),
+        "CHD_NO": meta["pax"].get("CHD_NO", 0),
+        "TL": (meta["pax"]["TL"] + meta["pax"]["LG"]) if kind == "餐饮"
+              else (meta["pax"]["TL"] if kind == "景点" else 0),
         "GUIDE": 0, "房型": "", "确认号": cells.get("kk", ""),
         "状态": cells.get("st", ""), "备注": "",
     }
@@ -231,7 +240,8 @@ def parse_pdf(data: bytes) -> tuple[dict, list[dict]]:
     import pdfplumber
 
     meta = {"tour_code": "", "booking_ref": "", "agent": "", "leader": "",
-            "guide": "", "pax": {"ADT": 0, "CHD": 0, "INF": 0, "TL": 0, "LG": 0},
+            "guide": "", "pax": {"ADT": 0, "CHD": 0, "CHD_WZ": 0, "CHD_NO": 0,
+                                "INF": 0, "TL": 0, "LG": 0},
             "rooms": {"SGL": 0, "TWN": 0, "DBL": 0, "TRP": 0, "Quad": 0, "Suite": 0}}
     rows: list[dict] = []
     current_date = ""
@@ -278,6 +288,8 @@ def pax_text(r: dict) -> str:
     parts = []
     if r.get("ADT"):
         parts.append(f"{r['ADT']} ADT")
+    if r.get("CHD"):
+        parts.append(f"{r['CHD']} CHD")
     if r.get("TL"):
         parts.append(f"{r['TL']} TL")
     if r.get("GUIDE"):
