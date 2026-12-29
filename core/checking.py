@@ -17,7 +17,8 @@ KIND_SHEET = {"酒店": "hotel", "景点": "景点"}
 _WESTERN = ("course", "steak", "fish", "chips", "burger", "combo", "cafe lunch",
             "tomahawk", "2 course", "bbq lunch", "lunch & beer")
 _ATTRACTION = ("scenic flight", "buffet lunch", "experience", "whale watch",
-               "admission", "movie set tour", "farm tour", "self- tour", "self-tour")
+               "admission", "movie set tour", "farm tour", "self- tour", "self-tour",
+               "fishing", "charter", "cruise", "jet boat")
 
 
 _HOTEL_RE = re.compile(r"^(bbt|bb|dbb)\b", re.I)
@@ -94,7 +95,7 @@ def _meta_from_words(words: list[dict], meta: dict) -> None:
     for ws in _lines(words):
         text = " ".join(w["text"] for w in ws)
         if "Booking" in text and "Ref" in text:
-            m = re.search(r"Ref:\s*([A-Z0-9]+)\((\d+)\)", text)
+            m = re.search(r"Ref:\s*([A-Za-z0-9][A-Za-z0-9_-]*)\((\d+)\)", text)
             if m:
                 meta["tour_code"] = m.group(1)
                 meta["booking_ref"] = f"{m.group(1)}({m.group(2)})"
@@ -180,7 +181,7 @@ def _rows_from_table(table: list[list], meta: dict, current_date: str) -> tuple[
     rows = []
     for r in table[1:]:
         c0 = _cell(r[i_time]) if i_time < len(r) else ""
-        m = re.match(r"^(Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+(\d{1,2})\s+([A-Z]{3})\s+(\d{4})", c0)
+        m = re.match(r"^(Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat|Sun),\s+(\d{1,2})\s+([A-Z]{3})\s+(\d{4})", c0)
         if m:
             try:
                 current_date = date(int(m.group(4)), MONTHS[m.group(3)], int(m.group(2))).isoformat()
@@ -211,7 +212,7 @@ def _rows_from_words(words: list[dict], meta: dict, current_date: str) -> tuple[
     rows = []
     for ws in _lines(words):
         text = " ".join(w["text"] for w in ws)
-        m = re.match(r"^(Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+(\d{1,2})\s+([A-Z]{3})\s+(\d{4})", text)
+        m = re.match(r"^(Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat|Sun),\s+(\d{1,2})\s+([A-Z]{3})\s+(\d{4})", text)
         if m:
             try:
                 current_date = date(int(m.group(4)), MONTHS[m.group(3)], int(m.group(2))).isoformat()
@@ -270,7 +271,7 @@ def parse_pdf(data: bytes) -> tuple[dict, list[dict]]:
             if not rows:
                 for ws in _lines(words):
                     txt = " ".join(w["text"] for w in ws)
-                    m = re.match(r"^(Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+(\d{1,2})\s+([A-Z]{3})\s+(\d{4})", txt)
+                    m = re.match(r"^(Mon|Tue|Tues|Wed|Thu|Thur|Thurs|Fri|Sat|Sun),\s+(\d{1,2})\s+([A-Z]{3})\s+(\d{4})", txt)
                     if m:
                         try:
                             current_date = date(int(m.group(4)), MONTHS[m.group(3)], int(m.group(2))).isoformat()
