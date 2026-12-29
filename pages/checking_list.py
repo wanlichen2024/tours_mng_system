@@ -87,17 +87,24 @@ edited = st.data_editor(
     },
 )
 rows = edited.to_dict("records")
+# data_editor 会把空值变成 NaN、把整数变成 float，导出前统一清洗
+for r in rows:
+    for k, v in list(r.items()):
+        if v is None or (isinstance(v, float) and pd.isna(v)):
+            r[k] = ""
+        elif isinstance(v, float) and v.is_integer():
+            r[k] = int(v)
 st.session_state["cl_rows"] = rows
 
 b1, b2, b3 = st.columns([1, 1, 1.2])
-if b1.button("⬇️ 下载操作表（xlsx）", use_container_width=True):
-    try:
-        st.session_state["cl_xlsx"] = checking.to_workbook(meta, rows)
-    except Exception as e:  # noqa: BLE001
-        st.error(f"生成失败：{e}")
+try:
+    xlsx = checking.to_workbook(meta, rows)
+except Exception as e:  # noqa: BLE001
+    xlsx = None
+    st.error(f"生成失败：{e}")
 
-if st.session_state.get("cl_xlsx"):
-    b1.download_button("📥 保存操作表文件", st.session_state["cl_xlsx"],
+if xlsx:
+    b1.download_button("⬇️ 下载操作表（xlsx）", xlsx,
                        file_name=f"{meta.get('tour_code') or 'tour'} 操作表.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                        use_container_width=True)
