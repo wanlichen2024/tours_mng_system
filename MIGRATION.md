@@ -9,6 +9,8 @@ your-app/
 ├── app.py                     ← 换成导航入口（见下）
 ├── pages/
 │   ├── email_draft.py         ← 保留，改两处（见下）
+│   ├── checking_list.py       ← 新增（Checking List PDF → 操作表）
+│   ├── mail_send.py           ← 新增（核对后经 Gmail 发到工作邮箱）
 │   ├── mail_assistant.py      ← 新增（邮件助手：上传→摘要→对话）
 │   └── final_check.py         ← 新增
 ├── core/                      ← 新增（整个目录复制过去）
@@ -18,6 +20,8 @@ your-app/
 │   ├── ai.py
 │   ├── report.py
 │   ├── pipeline.py
+│   ├── checking.py            ← Checking List 解析 / 操作表生成
+│   ├── mailer.py              ← 邮件拼装 + Gmail SMTP 发送
 │   ├── mail.py                ← 邮件解析 / 分类 / 检索问答
 │   ├── llm.py                 ← 通用 LLM 调用
 │   └── models.py
@@ -41,6 +45,8 @@ st.set_page_config(page_title="Operations Toolkit", page_icon="🧭", layout="wi
 
 pages = [
     st.Page("pages/email_draft.py", title="Email Draft", icon="📧", default=True),
+    st.Page("pages/checking_list.py", title="Checking List", icon="📄"),
+    st.Page("pages/mail_send.py", title="Gmail 发信", icon="✉️"),
     st.Page("pages/mail_assistant.py", title="邮件助手", icon="📥"),
     st.Page("pages/final_check.py", title="Final Check", icon="🧭"),
 ]
@@ -106,6 +112,9 @@ pypdf>=4.2
 
 `pyperclip` 可以从依赖里删掉。邮件助手不需要新依赖，只用标准库解析 eml。
 （预订台账页已撤除，不再需要 gspread / google-auth / GDRIVE_CREDENTIALS。）
+
+Gmail 发信页需要三个 secrets：`GMAIL_ADDRESS`、`GMAIL_APP_PASSWORD`（Google 账号 → 安全性 → 应用专用密码，
+需先开两步验证）、`WORK_EMAIL`（接收邮件的公司邮箱）。
 
 ## 5. secrets
 

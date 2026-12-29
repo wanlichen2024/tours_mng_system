@@ -1,0 +1,295 @@
+# -*- coding: utf-8 -*-
+"""Checking List（PDF）→ 预订行 / 操作表 → 发邮件所需的行。
+
+一个团一个工作簿的四个模板：中餐 / 西餐 / 景点 / hotel。
+"""
+from __future__ import annotations
+
+import io
+import re
+from datetime import date, timedelta
+
+MONTHS = {"JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6,
+          "JUL": 7, "AUG": 8, "SEP": 9, "OCT": 10, "NOV": 11, "DEC": 12}
+
+KIND_SHEET = {"酒店": "hotel", "景点": "景点"}
+
+_WESTERN = ("course", "steak", "fish", "chips", "burger", "combo", "cafe lunch",
+            "tomahawk", "2 course", "bbq lunch", "lunch & beer")
+_ATTRACTION = ("scenic flight", "buffet lunch", "experience", "whale watch",
+               "admission", "movie set tour", "farm tour", "self- tour", "self-tour")
+
+
+_HOTEL_RE = re.compile(r"^(bbt|bb|dbb)\b", re.I)
+_ATTR_SUPPLIERS = ("agrodome", "hobbiton", "hermitage", "opera", "helicopter",
+                   "air kaikoura", "wai-o-tapu", "waiotapu")
+_WEST_SUPPLIERS = ("speight", "sudima", "coopers", "mcdonald", "aorangi")
+
+
+def guess_kind(supplier: str, product: str) -> tuple[str, str]:
+    """返回 (类型, 工作表)。类型：酒店/景点/餐饮。"""
+    sup, p = supplier.lower(), product.lower()
+
+    # 景点（含其自带的午餐/导览）
+    if any(k in sup for k in _ATTR_SUPPLIERS):
+        if "cafe lunch" in p:
+            return "餐饮", "西餐"
+        if "buffet dinner" in p:
+            return "餐饮", "中餐"
+        return "景点", "景点"
+
+    if _HOTEL_RE.match(p) or ("hotel" in sup and "standard" in p):
+        return "酒店", "hotel"
+
+    if any(k in p for k in _ATTRACTION):
+        return "景点", "景点"
+
+    if any(k in p for k in _WESTERN) or any(k in sup for k in _WEST_SUPPLIERS):
+        return "餐饮", "西餐"
+    return "餐饮", "中餐"
+
+
+def _lines(words: list[dict], tol: float = 2.0) -> list[list[dict]]:
+    """按 y 坐标聚成行；同一行里 y 有 0.5~1px 抖动，不能用整数分桶。"""
+    words = sorted(words, key=lambda w: (w["top"], w["x0"]))
+    lines, cur, cur_top = [], [], None
+    for w in words:
+        if cur_top is not None and abs(w["top"] - cur_top) > tol:
+            lines.append(cur)
+            cur, cur_top = [], None
+        cur.append(w)
+        if cur_top is None:
+            cur_top = w["top"]
+    if cur:
+        lines.append(cur)
+    return [sorted(l, key=lambda x: x["x0"]) for l in lines]
+
+
+def _cols(words: list[dict]) -> dict[str, str]:
+    """按 x 坐标把一行词分组。返回 time/nites/supplier/product/phone/st/kk。"""
+    out = {k: [] for k in ("time", "nites", "supplier", "product", "phone", "st", "kk")}
+    for w in words:
+        x = w["x0"]
+        if x < 110:
+            out["time"].append(w["text"])
+        elif x < 138:
+            out["nites"].append(w["text"])
+        elif x < 352:
+            out["supplier"].append(w["text"])
+        elif x < 470:
+            out["product"].append(w["text"])
+        elif x < 550:
+            out["phone"].append(w["text"])
+        elif x < 566:
+            out["st"].append(w["text"])
+        else:
+            out["kk"].append(w["text"])
+    return {k: re.sub(r"\s+", " ", " ".join(v)).strip() for k, v in out.items()}
+
+
+def parse_pdf(data: bytes) -> tuple[dict, list[dict]]:
+    """解析 Checking List PDF，返回 (meta, rows)。"""
+    import pdfplumber
+
+    meta = {"tour_code": "", "booking_ref": "", "agent": "", "leader": "",
+            "guide": "", "pax": {"ADT": 0, "CHD": 0, "INF": 0, "TL": 0, "LG": 0},
+            "rooms": {"SGL": 0, "TWN": 0, "DBL": 0, "TRP": 0, "Quad": 0, "Suite": 0}}
+    rows: list[dict] = []
+    current_date = ""
+
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        for page in pdf.pages:
+            for words in _lines(page.extract_words()):
+                text = " ".join(w["text"] for w in words)
+                if "Booking" in text and "Ref" in text:
+                    m = re.search(r"Ref:\s*([A-Z0-9]+)\((\d+)\)", text)
+                    if m:
+                        meta["tour_code"] = m.group(1)
+                        meta["booking_ref"] = f"{m.group(1)}({m.group(2)})"
+                    continue
+                if text.startswith("Agent:"):
+                    meta["agent"] = text.split(":", 1)[1].strip()
+                    continue
+                if "Pax" in text and "No:" in text and "ADT" in text:
+                    for key in ("ADT", "CHD", "INF"):
+                        m = re.search(r"(\d+)\s*" + key, text)
+                        if m:
+                            meta["pax"][key] = int(m.group(1))
+                    m = re.search(r"(\d+)\s*T/L", text)
+                    if m:
+                        meta["pax"]["TL"] = int(m.group(1))
+                    m = re.search(r"(\d+)\s*L/G", text)
+                    if m:
+                        meta["pax"]["LG"] = int(m.group(1))
+                    continue
+                if "Room" in text and "No:" in text:
+                    for key in ("SGL", "TWN", "DBL", "TRP", "Quad", "Suite"):
+                        m = re.search(r"(\d+)\s*" + key, text)
+                        if m:
+                            meta["rooms"][key] = int(m.group(1))
+                    continue
+                if text.startswith("Tour Leader:"):
+                    rest = text.split(":", 1)[1].strip()
+                    m = re.match(r"([^\d]+?)\s*(\d[\d\s-]{6,})", rest)
+                    if m:
+                        meta["leader"] = m.group(1).strip()
+                    else:
+                        meta["leader"] = rest
+                    continue
+                if text.startswith("Guide:"):
+                    meta["guide"] = text.split(":", 1)[1].strip()
+                    continue
+
+                m = re.match(r"^(Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+(\d{1,2})\s+([A-Z]{3})\s+(\d{4})", text)
+                if m:
+                    try:
+                        current_date = date(int(m.group(4)), MONTHS[m.group(3)], int(m.group(2))).isoformat()
+                    except Exception:
+                        current_date = ""
+                    continue
+
+                m = re.match(r"^(\d{1,2}):(\d{2})\s+(\d*)\s*(.*)$", text)
+                if m and current_date:
+                    c = _cols(words)
+                    supplier = c["supplier"]
+                    product = c["product"]
+                    if not supplier:
+                        continue
+                    kind, sheet = guess_kind(supplier, product)
+                    nites = 1
+                    try:
+                        if c["nites"]:
+                            nites = int(float(c["nites"]))
+                    except ValueError:
+                        nites = 1
+                    rows.append({
+                        "日期": current_date,
+                        "时间": f"{int(m.group(1)):02d}:{m.group(2)}",
+                        "Nites": nites,
+                        "供应商": supplier,
+                        "项目": product,
+                        "电话": c["phone"],
+                        "类型": kind,
+                        "工作表": sheet,
+                        "ADT": meta["pax"]["ADT"],
+                        "TL": 2 if kind == "餐饮" else (1 if kind == "景点" else 0),
+                        "GUIDE": 0,
+                        "房型": "",
+                        "确认号": c["kk"],
+                        "状态": c["st"],
+                        "备注": "",
+                    })
+    return meta, rows
+
+
+def _rooms_text(rooms: dict) -> str:
+    parts = [f"{v} {k}" for k, v in rooms.items() if v]
+    return " + ".join(parts)
+
+
+def pax_text(r: dict) -> str:
+    parts = []
+    if r.get("ADT"):
+        parts.append(f"{r['ADT']} ADT")
+    if r.get("TL"):
+        parts.append(f"{r['TL']} TL")
+    if r.get("GUIDE"):
+        parts.append(f"{r['GUIDE']} GUIDE")
+    return " + ".join(parts)
+
+
+def expand_rows(rows: list[dict], meta: dict) -> list[dict]:
+    """酒店按 Nites 展开成每晚一行，房型取自表头的 Room No。"""
+    rooms = _rooms_text(meta.get("rooms", {}))
+    out = []
+    for r in rows:
+        if r["类型"] == "酒店" and r.get("Nites", 1) > 1:
+            d0 = date.fromisoformat(r["日期"])
+            for i in range(r["Nites"]):
+                rr = dict(r)
+                rr["日期"] = (d0 + timedelta(days=i)).isoformat()
+                rr["房型"] = rooms
+                out.append(rr)
+        else:
+            rr = dict(r)
+            if r["类型"] == "酒店":
+                rr["房型"] = rooms
+            out.append(rr)
+    return out
+
+
+def to_workbook(meta: dict, rows: list[dict]) -> bytes:
+    """生成操作表格式的 xlsx：操作表 + 中餐/西餐/景点/hotel 四个模板页。"""
+    import openpyxl
+    from openpyxl.styles import Font
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "操作表"
+    bold = Font(bold=True)
+
+    ws["A1"] = meta.get("tour_code", "")
+    ws["A2"] = "Number of Pax"
+    ws["B2"] = f"{meta['pax'].get('ADT', 0)}ADT+{meta['pax'].get('TL', 0)}TL"
+    ws["A4"] = "Tour Leader"
+    ws["B4"] = meta.get("leader", "")
+    ws["A5"] = "Flight:"
+
+    def block(title: str, head: list[str], body: list[list]):
+        r = ws.max_row + 2
+        ws.cell(row=r, column=1, value=title).font = bold
+        for j, h in enumerate(head, start=1):
+            ws.cell(row=r + 1, column=j, value=h).font = bold
+        for i, row in enumerate(body, start=1):
+            for j, v in enumerate(row, start=1):
+                ws.cell(row=r + 1 + i, column=j, value=v)
+        ws.column_dimensions["D"].width = 34
+        ws.column_dimensions["E"].width = 30
+
+    first_date = min((r["日期"] for r in rows if r.get("日期")), default="")
+
+    def day_no(d: str) -> int:
+        try:
+            return (date.fromisoformat(d) - date.fromisoformat(first_date)).days + 1
+        except Exception:
+            return ""
+
+    hotels = [r for r in rows if r["类型"] == "酒店"]
+    attrs = [r for r in rows if r["类型"] == "景点"]
+    meals = [r for r in rows if r["类型"] == "餐饮"]
+
+    block("Hotel", ["Day", "Date", "Route", "Hotel", "No. of Room", "Product", "Reference", "Note"],
+          [[day_no(r["日期"]), r["日期"], "", r["供应商"], r["房型"], r["项目"], r["确认号"], r["备注"]]
+           for r in hotels])
+    block("Attractions", ["ID", "Date", "Route", "Attraction", "Product", "No. of Pax", "Time", "Reference", "Note"],
+          [[i, r["日期"], "", r["供应商"], r["项目"], pax_text(r), r["时间"], r["确认号"], r["备注"]]
+           for i, r in enumerate(attrs, start=1)])
+    block("Meals", ["Date", "Route", "Restaurant", "Product", "Time", "No. of Pax", "Confirm Date"],
+          [[r["日期"], "", r["供应商"], r["项目"], r["时间"], pax_text(r), ""] for r in meals])
+
+    # 四个模板页
+    for name in ("中餐", "西餐", "景点", "hotel"):
+        tab = wb.create_sheet(name)
+        sub = [r for r in rows if r["工作表"] == name]
+        if name in ("中餐", "西餐"):
+            head = ["Date", "Route", "Restaurant", "Product", "Time", "No. of Pax"]
+            tab.append(head)
+            for r in sub:
+                tab.append([r["日期"], "", r["供应商"], r["项目"], r["时间"], pax_text(r)])
+        elif name == "景点":
+            head = ["ID", "Date", "Route", "Attraction", "Product", "No. of Pax", "Time", "Reference"]
+            tab.append(head)
+            for i, r in enumerate(sub, start=1):
+                tab.append([i, r["日期"], "", r["供应商"], r["项目"], pax_text(r), r["时间"], r["确认号"]])
+        else:
+            head = ["Date", "Route", "Hotel", "No. of Room", "Product", "Reference"]
+            tab.append(head)
+            for r in sub:
+                tab.append([r["日期"], "", r["供应商"], r["房型"], r["项目"], r["确认号"]])
+        for cell in tab[1]:
+            cell.font = bold
+        tab.column_dimensions["C"].width = 34
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

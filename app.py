@@ -13,6 +13,8 @@ st.set_page_config(
 
 pages = [
     st.Page("pages/email_draft.py", title="Email Draft", icon="📧", default=True),
+    st.Page("pages/checking_list.py", title="Checking List", icon="📄"),
+    st.Page("pages/mail_send.py", title="Gmail 发信", icon="✉️"),
     st.Page("pages/mail_assistant.py", title="邮件助手", icon="📥"),
     st.Page("pages/final_check.py", title="Final Check", icon="🧭"),
 ]
