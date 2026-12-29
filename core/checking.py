@@ -38,12 +38,15 @@ def guess_kind(supplier: str, product: str) -> tuple[str, str]:
             return "餐饮", "中餐"
         return "景点", "景点"
 
-    if _HOTEL_RE.match(p) or ("hotel" in sup and "standard" in p):
+    if _HOTEL_RE.match(p) or ("hotel" in sup and "standard" in p) \
+            or any(k in p for k in ("bedroom", "apartment", "motel", "homestay")):
         return "酒店", "hotel"
 
     if any(k in p for k in _ATTRACTION):
         return "景点", "景点"
 
+    if "chinese" not in sup and any(k in sup for k in ("cafe", "bakery", " bar")):
+        return "餐饮", "西餐"
     if any(k in p for k in _WESTERN) or any(k in sup for k in _WEST_SUPPLIERS):
         return "餐饮", "西餐"
     return "餐饮", "中餐"
@@ -87,8 +90,144 @@ def _cols(words: list[dict]) -> dict[str, str]:
     return {k: re.sub(r"\s+", " ", " ".join(v)).strip() for k, v in out.items()}
 
 
+def _meta_from_words(words: list[dict], meta: dict) -> None:
+    for ws in _lines(words):
+        text = " ".join(w["text"] for w in ws)
+        if "Booking" in text and "Ref" in text:
+            m = re.search(r"Ref:\s*([A-Z0-9]+)\((\d+)\)", text)
+            if m:
+                meta["tour_code"] = m.group(1)
+                meta["booking_ref"] = f"{m.group(1)}({m.group(2)})"
+        elif text.startswith("Agent:"):
+            meta["agent"] = text.split(":", 1)[1].strip()
+        elif "Pax" in text and "No:" in text and "ADT" in text:
+            for key in ("ADT", "CHD", "INF"):
+                m = re.search(r"(\d+)\s*" + key, text)
+                if m:
+                    meta["pax"][key] = int(m.group(1))
+            m = re.search(r"(\d+)\s*T/L", text)
+            if m:
+                meta["pax"]["TL"] = int(m.group(1))
+            m = re.search(r"(\d+)\s*L/G", text)
+            if m:
+                meta["pax"]["LG"] = int(m.group(1))
+        elif "Room" in text and "No:" in text:
+            for key in ("SGL", "TWN", "DBL", "TRP", "Quad", "Suite"):
+                m = re.search(r"(\d+)\s*" + key, text)
+                if m:
+                    meta["rooms"][key] = int(m.group(1))
+        elif text.startswith("Tour Leader:"):
+            rest = text.split(":", 1)[1].strip()
+            m = re.match(r"([^\d]+?)\s*(\d[\d\s-]{6,})", rest)
+            meta["leader"] = (m.group(1).strip() if m else rest)
+        elif text.startswith("Guide:"):
+            meta["guide"] = text.split(":", 1)[1].strip()
+
+
+def _cell(c) -> str:
+    return re.sub(r"\s+", " ", str(c or "")).strip()
+
+
+def _row_from_cells(cells: dict, current_date: str, meta: dict) -> dict | None:
+    if not current_date:
+        return None
+    supplier, product = cells.get("supplier", ""), cells.get("product", "")
+    if not supplier:
+        return None
+    kind, sheet = guess_kind(supplier, product)
+    nites = 1
+    try:
+        if cells.get("nites"):
+            nites = int(float(cells["nites"]))
+    except ValueError:
+        nites = 1
+    return {
+        "日期": current_date, "时间": cells.get("time", ""), "Nites": nites,
+        "供应商": supplier, "项目": product, "电话": cells.get("phone", ""),
+        "类型": kind, "工作表": sheet,
+        "ADT": meta["pax"]["ADT"],
+        "TL": 2 if kind == "餐饮" else (1 if kind == "景点" else 0),
+        "GUIDE": 0, "房型": "", "确认号": cells.get("kk", ""),
+        "状态": cells.get("st", ""), "备注": "",
+    }
+
+
+def _rows_from_table(table: list[list], meta: dict, current_date: str) -> tuple[list[dict], str]:
+    """pdfplumber 的 table 已按列解析好，多行单元格也合并了，优先用它。"""
+    header = [_cell(h).lower() for h in table[0]]
+
+    def idx(*names):
+        for n in names:
+            if n in header:
+                return header.index(n)
+        return None
+
+    i_time, i_nites = idx("date/time", "time"), idx("nites")
+    i_sup, i_prod = idx("supplier name", "supplier"), idx("product")
+    i_phone, i_st, i_kk = idx("phone"), idx("st"), idx("kk")
+    if i_time is None or i_sup is None:
+        return [], current_date
+
+    rows = []
+    for r in table[1:]:
+        c0 = _cell(r[i_time]) if i_time < len(r) else ""
+        m = re.match(r"^(Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+(\d{1,2})\s+([A-Z]{3})\s+(\d{4})", c0)
+        if m:
+            try:
+                current_date = date(int(m.group(4)), MONTHS[m.group(3)], int(m.group(2))).isoformat()
+            except Exception:
+                pass
+            continue
+        tm = re.match(r"^(\d{1,2}):(\d{2})", c0)
+        if not tm:
+            continue
+
+        def get(i):
+            if i is None or i >= len(r):
+                return ""
+            return _cell(r[i])
+
+        row = _row_from_cells({
+            "time": f"{int(tm.group(1)):02d}:{tm.group(2)}",
+            "nites": get(i_nites), "supplier": get(i_sup), "product": get(i_prod),
+            "phone": get(i_phone), "st": get(i_st), "kk": get(i_kk),
+        }, current_date, meta)
+        if row:
+            rows.append(row)
+    return rows, current_date
+
+
+def _rows_from_words(words: list[dict], meta: dict, current_date: str) -> tuple[list[dict], str]:
+    """没有表格结构时的兜底（旧版 Checking List 布局）。"""
+    rows = []
+    for ws in _lines(words):
+        text = " ".join(w["text"] for w in ws)
+        m = re.match(r"^(Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+(\d{1,2})\s+([A-Z]{3})\s+(\d{4})", text)
+        if m:
+            try:
+                current_date = date(int(m.group(4)), MONTHS[m.group(3)], int(m.group(2))).isoformat()
+            except Exception:
+                pass
+            continue
+        tm = re.match(r"^(\d{1,2}):(\d{2})\s+\d*\s*(.*)$", text)
+        if not (tm and current_date):
+            continue
+        c = _cols(ws)
+        row = _row_from_cells({
+            "time": f"{int(tm.group(1)):02d}:{tm.group(2)}",
+            "nites": c["nites"], "supplier": c["supplier"], "product": c["product"],
+            "phone": c["phone"], "st": c["st"], "kk": c["kk"],
+        }, current_date, meta)
+        if row:
+            rows.append(row)
+    return rows, current_date
+
+
 def parse_pdf(data: bytes) -> tuple[dict, list[dict]]:
-    """解析 Checking List PDF，返回 (meta, rows)。"""
+    """解析 Checking List PDF，返回 (meta, rows)。
+
+    优先用 pdfplumber.extract_tables（多行单元格能合并），取不到表格再退回按坐标取词。
+    """
     import pdfplumber
 
     meta = {"tour_code": "", "booking_ref": "", "agent": "", "leader": "",
@@ -99,86 +238,34 @@ def parse_pdf(data: bytes) -> tuple[dict, list[dict]]:
 
     with pdfplumber.open(io.BytesIO(data)) as pdf:
         for page in pdf.pages:
-            for words in _lines(page.extract_words()):
-                text = " ".join(w["text"] for w in words)
-                if "Booking" in text and "Ref" in text:
-                    m = re.search(r"Ref:\s*([A-Z0-9]+)\((\d+)\)", text)
-                    if m:
-                        meta["tour_code"] = m.group(1)
-                        meta["booking_ref"] = f"{m.group(1)}({m.group(2)})"
-                    continue
-                if text.startswith("Agent:"):
-                    meta["agent"] = text.split(":", 1)[1].strip()
-                    continue
-                if "Pax" in text and "No:" in text and "ADT" in text:
-                    for key in ("ADT", "CHD", "INF"):
-                        m = re.search(r"(\d+)\s*" + key, text)
-                        if m:
-                            meta["pax"][key] = int(m.group(1))
-                    m = re.search(r"(\d+)\s*T/L", text)
-                    if m:
-                        meta["pax"]["TL"] = int(m.group(1))
-                    m = re.search(r"(\d+)\s*L/G", text)
-                    if m:
-                        meta["pax"]["LG"] = int(m.group(1))
-                    continue
-                if "Room" in text and "No:" in text:
-                    for key in ("SGL", "TWN", "DBL", "TRP", "Quad", "Suite"):
-                        m = re.search(r"(\d+)\s*" + key, text)
-                        if m:
-                            meta["rooms"][key] = int(m.group(1))
-                    continue
-                if text.startswith("Tour Leader:"):
-                    rest = text.split(":", 1)[1].strip()
-                    m = re.match(r"([^\d]+?)\s*(\d[\d\s-]{6,})", rest)
-                    if m:
-                        meta["leader"] = m.group(1).strip()
-                    else:
-                        meta["leader"] = rest
-                    continue
-                if text.startswith("Guide:"):
-                    meta["guide"] = text.split(":", 1)[1].strip()
-                    continue
+            words = page.extract_words()
+            _meta_from_words(words, meta)
 
-                m = re.match(r"^(Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+(\d{1,2})\s+([A-Z]{3})\s+(\d{4})", text)
-                if m:
-                    try:
-                        current_date = date(int(m.group(4)), MONTHS[m.group(3)], int(m.group(2))).isoformat()
-                    except Exception:
-                        current_date = ""
+            tables = page.extract_tables()
+            handled = False
+            for t in tables or []:
+                if not t or not t[0]:
                     continue
+                head = " ".join(_cell(h).lower() for h in t[0])
+                if "supplier" not in head and "date/time" not in head:
+                    continue
+                got, current_date = _rows_from_table(t, meta, current_date)
+                rows.extend(got)
+                handled = True
+            if not handled:
+                got, current_date = _rows_from_words(words, meta, current_date)
+                rows.extend(got)
 
-                m = re.match(r"^(\d{1,2}):(\d{2})\s+(\d*)\s*(.*)$", text)
-                if m and current_date:
-                    c = _cols(words)
-                    supplier = c["supplier"]
-                    product = c["product"]
-                    if not supplier:
-                        continue
-                    kind, sheet = guess_kind(supplier, product)
-                    nites = 1
-                    try:
-                        if c["nites"]:
-                            nites = int(float(c["nites"]))
-                    except ValueError:
-                        nites = 1
-                    rows.append({
-                        "日期": current_date,
-                        "时间": f"{int(m.group(1)):02d}:{m.group(2)}",
-                        "Nites": nites,
-                        "供应商": supplier,
-                        "项目": product,
-                        "电话": c["phone"],
-                        "类型": kind,
-                        "工作表": sheet,
-                        "ADT": meta["pax"]["ADT"],
-                        "TL": 2 if kind == "餐饮" else (1 if kind == "景点" else 0),
-                        "GUIDE": 0,
-                        "房型": "",
-                        "确认号": c["kk"],
-                        "状态": c["st"],
-                        "备注": "",
-                    })
+            # 纯文字行里也可能有日期（表格没识别到的分页）
+            if not rows:
+                for ws in _lines(words):
+                    txt = " ".join(w["text"] for w in ws)
+                    m = re.match(r"^(Mon|Tue|Wed|Thu|Fri|Sat|Sun),\s+(\d{1,2})\s+([A-Z]{3})\s+(\d{4})", txt)
+                    if m:
+                        try:
+                            current_date = date(int(m.group(4)), MONTHS[m.group(3)], int(m.group(2))).isoformat()
+                        except Exception:
+                            pass
     return meta, rows
 
 
