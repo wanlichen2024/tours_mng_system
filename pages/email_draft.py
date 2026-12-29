@@ -13,6 +13,15 @@ import streamlit as st
 
 DEFAULT_YEAR = _date.today().year
 
+SIGNATURE = ("Lili Chen\n\nOperator\nPioneer Travel\nlili@pioneertravel.co.nz")
+
+
+def add_signature(text: str) -> str:
+    text = text.rstrip()
+    if "Best regards" not in text:
+        text += "\n\nBest regards,"
+    return text + "\n\n" + SIGNATURE + "\n"
+
 
 def _has_year(text: str) -> bool:
     return bool(re.search(r"(?:19|20)\d{2}", text))
@@ -409,6 +418,7 @@ Supplier: {supplier}
         success = False
 
     if success and emails:
+        emails = [add_signature(e) for e in emails]
         st.success(f"Generated {len(emails)} email(s).")
         st.caption("点击每个代码块右上角的复制图标即可复制到本机剪贴板。")
         with st.expander("View generated emails", expanded=True):

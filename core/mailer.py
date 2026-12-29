@@ -26,6 +26,14 @@ def _long(d: date | None) -> str:
     return d.strftime("%d %B %Y") if d else ""
 
 
+SIGNATURE = """Best regards,
+
+Lili Chen
+
+Operator
+Pioneer Travel
+lili@pioneertravel.co.nz"""
+
 TEMPLATES = [
     "Chinese Meal (订中餐)",
     "Western Meal (订西餐)",
@@ -70,21 +78,19 @@ def build_email(job: dict, tour: str) -> tuple[str, str]:
     pax = pax_text(r0)
     refs = [str(r.get("确认号", "")).strip() for r in rows if str(r.get("确认号", "")).strip()]
     ref = refs[0] if refs else ""
-    ref_line = f"Reference: {ref}\n" if ref else ""
     product = str(r0.get("项目", "")).strip()
 
-    # ---- 酒店类 ----
+    # ---- 酒店 ----
     if kind == "酒店":
         dates = sorted({r["日期"] for r in rows})
         d_in, d_out = _d(dates[0]), (_d(dates[-1]) + timedelta(days=1)) if _d(dates[-1]) else None
         rooms = " + ".join(dict.fromkeys(
             str(r.get("房型", "")).strip() for r in rows if str(r.get("房型", "")).strip()))
         room_line = " ".join(x for x in (rooms, product) if x)
+
         if tpl == "Hotel New Booking (酒店新预定)":
             subject = f"{tour} New Booking - {supplier}"
-            body = f"""Subject: {subject}
-
-Dear reservation,
+            body = f"""Dear reservation,
 
 Please kindly check the below date room availability.
 I look forward to your response.
@@ -94,12 +100,12 @@ Check in: {_long(d_in)}
 Check out: {_long(d_out)}
 Room Type: {room_line}
 
+{SIGNATURE}
+
 """
         elif tpl == "Hotel Room List (酒店名单)":
             subject = f"{tour} Room list - {supplier}"
-            body = f"""Subject: {subject}
-
-Dear reservation,
+            body = f"""Dear reservation,
 
 Please kindly find the below room list.
 I look forward to your confirmation.
@@ -111,12 +117,12 @@ Item : {product}
 Reference: {ref or 'N/A'}
 Room Type: {rooms or room_line}
 
+{SIGNATURE}
+
 """
         else:  # Hotel Amendment
             subject = f"{tour} Amendment - {supplier}"
-            body = f"""Subject: {subject}
-
-Dear reservation:
+            body = f"""Dear reservation,
 
 Please kindly amend the below booking.
 I look forward to your confirmation.
@@ -127,20 +133,16 @@ Check out: {_long(d_out)}
 Reference: {ref or 'N/A'}
 Room Type: {rooms or room_line}
 
-Best regards
+{SIGNATURE}
 
 """
         return subject, body
 
-    # ---- 餐饮类 ----
+    # ---- 餐饮 ----
     if kind in ("中餐", "西餐"):
         if tpl == "Western Meal (订西餐)":
             subject = f"{tour} New Booking - {supplier}"
-            body = f"""Restaurant: ********{supplier}*******
-
-Subject: {subject}
-
-Dear reservation,
+            body = f"""Dear reservation,
 
 Please kindly process the below new booking.
 I look forward to your confirmation.
@@ -150,63 +152,56 @@ Date and Time: {when}
 Product: {product}
 Pax: {pax}
 
-Best regards
+{SIGNATURE}
 
 """
             return subject, body
-        # Chinese Meal（订中餐）
         subject = f"{tour} New Booking - {supplier}"
-        body = f"""Restaurant: ********{supplier}*******
-
-Hello, 请订餐:
+        body = f"""Hello, 请订餐:
 
 Tour code: {tour}
 Date: {when}
 Product: {product}
 Pax: {pax}
 
+{SIGNATURE}
+
 """
         return subject, body
 
-    # ---- 景点类 ----
+    # ---- 景点 ----
     if tpl == "Attraction Amendment (景点Amend)":
         subject = f"{tour} Amendment - {supplier}"
-        body = f"""Company: ********{supplier}*******
-
-Subject: {subject}
-
-Dear reservation,
+        body = f"""Dear reservation,
 
 Please kindly amend the below booking.
 I look forward to your confirmation.
 
 Tour code: {tour}
-{ref_line}Date and Time: {when}
+Reference: {ref or 'N/A'}
+Date and Time: {when}
 Product: {product}
 Pax: {pax}
 
-Best regards
+{SIGNATURE}
 
 """
         return subject, body
 
     if tpl == "Attraction Reconfirm (景点Reconfirm)":
         subject = f"{tour} Reconfirm - {supplier}"
-        body = f"""Company: ********{supplier}*******
-
-Subject: {subject}
-
-Dear reservation,
+        body = f"""Dear reservation,
 
 Please kindly reconfirm the below booking detail.
 I look forward to your confirmation.
 
 Tour code: {tour}
-{ref_line}Date and Time: {when}
+Reference: {ref or 'N/A'}
+Date and Time: {when}
 Product: {product}
 Pax: {pax}
 
-Best regards
+{SIGNATURE}
 
 """
         return subject, body
@@ -218,19 +213,16 @@ Best regards
             lines.append(f"Pax: {pax}")
         if ref:
             lines.append(f"Reference: {ref}")
-        body = (f"Subject: {subject}\n\nDear reservation,\n\n"
+        body = (f"Dear reservation,\n\n"
                 "Could you kindly reconfirm the below booking? We have not yet received your confirmation.\n"
                 "I look forward to your reply.\n\n"
-                f"Tour code: {tour}\nSupplier: {supplier}\n" + "\n".join(lines) + "\n\n")
+                f"Tour code: {tour}\nSupplier: {supplier}\n" + "\n".join(lines) +
+                f"\n\n{SIGNATURE}\n\n")
         return subject, body
 
-    # Attraction New Booking (default)
+    # 景点新预定
     subject = f"{tour} New Booking - {supplier}"
-    body = f"""Company: ********{supplier}*******
-
-Subject: {subject}
-
-Dear reservation,
+    body = f"""Dear reservation,
 
 Please kindly process the below new booking.
 I look forward to your confirmation.
@@ -240,7 +232,7 @@ Date and Time: {when}
 Product: {product}
 Pax: {pax}
 
-Best regards
+{SIGNATURE}
 
 """
     return subject, body
